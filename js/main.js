@@ -1,7 +1,7 @@
 // The editor around the 3D room: guest list, table view, rules, seating list.
 import {
   MEALS, ITEM_NAMES, AREAS, activeAreas, itemExtent, uid, defaultState, tableDims, seatLayout, clampToRoom, clearance,
-  tableSizeText, tableExtent, stock, setRow, CASTLE, TABLE_KINDS, DANCE_SIZES, BAR_SIZES, dancers, seatIndex, stats, sideName, ruleStatus, unseat, seatGuest, removeGuest, addTable, setHall, resizeTable,
+  tableSizeText, tableExtent, stock, setRow, PRESETS, applyPreset, CASTLE, TABLE_KINDS, DANCE_SIZES, BAR_SIZES, dancers, seatIndex, stats, sideName, ruleStatus, unseat, seatGuest, removeGuest, addTable, setHall, resizeTable,
   autoSeat, seatingText,
 } from './model.js';
 import { store, connect } from './store.js';
@@ -402,6 +402,17 @@ function layoutView() {
   };
   return [
     h('p', { class: 'note' }, 'Everything is drawn to scale. Drag tables, the dance floor, the arch and the bar around and between the rooms. Tap a table to name it, size it and see how much floor is left around it.'),
+    h('h3', {}, 'Ready-made plans for about 80 guests'),
+    h('ul', { class: 'list' }, Object.entries(PRESETS).map(([k, def]) => h('li', { class: 'item' },
+      h('span', { class: 'main' }, h('span', { class: 'text' },
+        h('span', { class: 'name' }, def.label, def.preferred ? h('span', { class: 'pill ok', style: 'margin-left:8px' }, 'Preferred') : null),
+        h('span', { class: 'meta' }, def.hint))),
+      h('button', { class: 'btn small' + (def.preferred ? ' primary' : ''), type: 'button', 'aria-label': `Use the plan: ${def.label}`, onclick: () => {
+        let moved = 0;
+        store.change((st) => { moved = applyPreset(st, k); });
+        ui.tableId = null; scene.roomView(); refresh();
+        toast(moved ? `Tables replaced. ${plural(moved, 'guest')} need a new chair: use the seat button in Guests.` : 'Tables replaced.', true);
+      } }, 'Use')))),
     h('h3', {}, 'Add from the castle’s furniture'),
     h('ul', { class: 'list' }, Object.entries(TABLE_KINDS).map(([k, def]) => h('li', { class: 'item' },
       h('span', { class: 'main' }, h('span', { class: 'text' }, h('span', { class: 'name' }, def.label), h('span', { class: 'meta' }, def.hint))),

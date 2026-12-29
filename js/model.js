@@ -12,7 +12,7 @@ export const AREAS = {
 };
 export const HALL_COLUMNS = [-8, -4, 0, 4, 8].flatMap((dx) => [[AREAS.hall.x + dx, AREAS.hall.z - 2], [AREAS.hall.x + dx, AREAS.hall.z + 2]]);
 export const activeAreas = (state) => [AREAS.fest, AREAS.salon, ...(state.layout.hall ? [AREAS.hall] : [])];
-export const LAYOUT_VERSION = 3;
+export const LAYOUT_VERSION = 4;
 
 export const MEALS = [
   ['standard', 'Standard'],
@@ -65,21 +65,50 @@ const SPOTS = [
   [-1.9, 2.95], [1.9, 2.95],
 ];
 const defaultItems = () => ({
-  dance: { x: 10.95, z: -1.7, r: 0, on: true, w: 5, d: 5 },
+  dance: { x: 10.95, z: -1.7, r: 0, on: true, w: 5, d: 4 },
   arch: { x: 0, z: -4.45, r: 0, on: true },
   bar: { x: 10.95, z: 3.9, r: 0, on: true, len: 3 },
   lectern: { x: -2.6, z: -4.3, r: 0, on: false },
   screen: { x: -5.6, z: -4.4, r: 0, on: false },
 });
 
-export function defaultState() {
-  const tables = SPOTS.map(([x, z], i) => ({
-    id: 't' + (i + 1), n: i + 1, name: 'Table ' + (i + 1), shape: 'round',
-    seats: Array(10).fill(null), x, z, r: 0,
+// Ready-made table plans for about 80 guests. The first is the preferred one:
+// it uses only the castle's own tables, as its wedding folder recommends for
+// large groups.
+export const PRESETS = {
+  rows: { label: 'Four long rows of castle tables', hint: '20 castle tables, 88 seats, 1.1 m aisles', preferred: true },
+  rounds: { label: 'Eight round tables of ten', hint: '80 seats, round tables hired in' },
+};
+export function presetTables(kind) {
+  if (kind === 'rounds') {
+    return SPOTS.map(([x, z], i) => ({
+      id: 't' + (i + 1), n: i + 1, name: 'Table ' + (i + 1), shape: 'round',
+      seats: Array(10).fill(null), x, z, r: 0,
+    }));
+  }
+  return [-4.8, -1.6, 1.6, 4.8].map((x, i) => ({
+    id: 't' + (i + 1), n: i + 1, name: 'Table ' + (i + 1), shape: 'rect', len: 6, wid: 0.8,
+    seats: Array(22).fill(null), x, z: 1.05, r: Math.PI / 2,
   }));
+}
+const HEAD_SPOT = [0, -3.85];
+
+// Swap the dining tables for a preset. The sweetheart table and standing tables
+// stay; guests who sat at a replaced table need a new chair.
+export function applyPreset(state, kind) {
+  const keep = state.tables.filter((t) => t.shape === 'head' || t.shape === 'standing');
+  const moved = state.tables.filter((t) => !keep.includes(t)).reduce((n, t) => n + t.seats.filter(Boolean).length, 0);
+  for (const t of keep) if (t.shape === 'head') [t.x, t.z, t.r] = [...HEAD_SPOT, 0];
+  const base = Math.max(0, ...keep.map((t) => t.n));
+  state.tables = [...keep, ...presetTables(kind).map((t, i) => ({ ...t, id: uid('t'), n: base + i + 1 }))];
+  return moved;
+}
+
+export function defaultState() {
+  const tables = presetTables('rows');
   tables.unshift({
     id: 'thead', n: 0, name: 'Sweetheart table', shape: 'head', len: 1.2, wid: 0.8,
-    seats: ['g-a', 'g-b'], x: 0, z: -3.7, r: 0,
+    seats: ['g-a', 'g-b'], x: HEAD_SPOT[0], z: HEAD_SPOT[1], r: 0,
   });
   return {
     layout: { a: 'Kika', b: 'Vlado', venue: 'Schloss Eckartsau', v: LAYOUT_VERSION, hall: false, items: defaultItems() },
@@ -148,7 +177,14 @@ export function normalize(s) {
     out.tables.push(table);
   }
   out.tables.sort((p, q) => p.n - q.n);
-  if (old) {
+  const was = (s && s.layout && s.layout.v) || 0;
+  const dining = out.tables.filter((t) => t.shape !== 'head' && t.shape !== 'standing');
+  if (old && dining.every((t) => /^t\d+$/.test(t.id) && !t.seats.some(Boolean))) {
+    // Nobody is seated at the starter tables yet: move to the preferred plan.
+    out.tables = [...out.tables.filter((t) => !dining.includes(t)), ...presetTables('rows')];
+    for (const t of out.tables) if (t.shape === 'head') [t.x, t.z, t.r] = [...HEAD_SPOT, 0];
+    out.tables.sort((p, q) => p.n - q.n);
+  } else if (old && was < 3) {
     // Put the tables back into the smaller, true-to-size room; who sits where is kept.
     const tables = out.tables;
     out.tables = [];
