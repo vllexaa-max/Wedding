@@ -2,7 +2,8 @@
 
 A 3D seating planner for Kika & Vlado's reception at Schloss Eckartsau.
 
-- Look around the ballroom, move tables, the dance floor, the floral arch and the bar.
+- Festsaal (14.5 × 10 m) with the Roter Salon (6.8 × 10 m) on its right, drawn to scale; the Säulenhalle (about 24 × 10 m) can be added for the reception.
+- Look around, move tables, the dance floor, the floral arch and the bar, and see how much floor is left around each table.
 - Add guests one by one or paste a whole list, then seat them by tapping chairs.
 - Sit-together and keep-apart rules, automatic seating that keeps families at one table.
 - A seating list with menu counts to copy for the venue and caterer.

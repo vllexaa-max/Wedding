@@ -1,5 +1,5 @@
 // The 3D ballroom. THREE is the global from the three.js script tag.
-import { ROOM, ITEM_RADIUS, tableDims, seatLayout, clampToRoom } from './model.js';
+import { AREAS, WALL, HALL_COLUMNS, itemExtent, tableDims, seatLayout } from './model.js';
 
 const T = window.THREE;
 const C = {
@@ -31,14 +31,16 @@ export function createScene(canvas, labelLayer, hooks) {
 
   scene.add(new T.HemisphereLight(0xaab0e6, 0x4a3a33, 1.5));
   const sun = new T.DirectionalLight(0xffdcb8, 2.2);
-  sun.position.set(9, 24, 15);
+  sun.position.set(12.5, 24, 19);
+  sun.target.position.set(3.5, 0, 4);
+  scene.add(sun.target);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -20, right: 20, top: 16, bottom: -16, near: 1, far: 60 });
+  Object.assign(sun.shadow.camera, { left: -17, right: 17, top: 17, bottom: -17, near: 1, far: 70 });
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
   scene.add(sun);
-  for (const [x, z] of [[-9, -8.4], [0, -8.4], [9, -8.4]]) {
-    const p = new T.PointLight(0xffb070, 60, 16, 2);
+  for (const [x, z] of [[-4.5, -4], [4.5, -4], [10.95, -4]]) {
+    const p = new T.PointLight(0xffb070, 40, 13, 2);
     p.position.set(x, 3.4, z);
     scene.add(p);
   }
@@ -46,7 +48,7 @@ export function createScene(canvas, labelLayer, hooks) {
   const mat = (color, rough = 0.85, metal = 0) => new T.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const M = {
     ivory: mat(C.ivory, 0.95), wood: mat(C.wood, 0.55), woodDark: mat(C.woodDark, 0.6), gold: mat(C.gold, 0.35, 0.6),
-    wall: mat(C.wall, 0.95), curtain: mat(C.curtain, 0.95), white: mat(C.white, 0.6), marble: mat(0xe9e4dc, 0.3),
+    wall: mat(C.wall, 0.95), red: mat(0x9c3b3f, 0.95), stone: mat(0xd8d2c8, 0.9), curtain: mat(C.curtain, 0.95), white: mat(C.white, 0.6), marble: mat(0xe9e4dc, 0.3),
     flame: new T.MeshBasicMaterial({ color: 0xffd9a0 }), plain: mat(0xffffff, 0.8),
   };
   const unitBox = new T.BoxGeometry(1, 1, 1);
@@ -56,27 +58,39 @@ export function createScene(canvas, labelLayer, hooks) {
     return o;
   };
 
-  /* ---------- room ---------- */
+  /* ---------- rooms ---------- */
   const room = new T.Group();
   scene.add(room);
-  const plinth = box(ROOM.w + 1.6, 0.6, ROOM.d + 1.6, mat(0x565a86, 1), 0, -0.36, 0);
-  plinth.castShadow = false;
-  room.add(plinth);
-  room.add(box(ROOM.w + 0.5, 0.1, ROOM.d + 0.5, M.gold, 0, -0.06, 0));
-  const floorTex = canvasTexture(512, 512, drawParquet);
-  floorTex.wrapS = floorTex.wrapT = T.RepeatWrapping; floorTex.repeat.set(7.5, 4.75);
-  const floor = new T.Mesh(new T.PlaneGeometry(ROOM.w, ROOM.d), new T.MeshStandardMaterial({ map: floorTex, roughness: 0.5 }));
-  floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
-  room.add(floor);
+  const F = AREAS.fest, S = AREAS.salon, HALL = AREAS.hall;
+  const left = F.x - F.w / 2, right = S.x + S.w / 2, back = F.z - F.d / 2, front = F.z + F.d / 2;
+  const mid = (left + right) / 2, span = right - left;
+  function platform(parent, cx, cz, w, d) {
+    const plinth = box(w + 1.6, 0.6, d + 1.6, mat(0x565a86, 1), cx, -0.36, cz);
+    plinth.castShadow = false;
+    parent.add(plinth);
+    parent.add(box(w + 0.5, 0.1, d + 0.5, M.gold, cx, -0.06, cz));
+  }
+  function floorOf(parent, a, texture, tint) {
+    const tex = texture.clone();
+    tex.needsUpdate = true;
+    tex.wrapS = tex.wrapT = T.RepeatWrapping; tex.repeat.set(a.w / 4, a.d / 4);
+    const m = new T.Mesh(new T.PlaneGeometry(a.w, a.d), new T.MeshStandardMaterial({ map: tex, roughness: 0.5, color: tint }));
+    m.rotation.x = -Math.PI / 2; m.position.set(a.x, 0, a.z); m.receiveShadow = true;
+    parent.add(m);
+  }
+  const parquet = canvasTexture(512, 512, drawParquet);
+  platform(room, mid, F.z, span, F.d);
+  floorOf(room, F, parquet, 0xffffff);
+  floorOf(room, S, parquet, 0xe9c4b4);
 
   const windowTex = canvasTexture(256, 640, drawWindow);
   const windowMat = new T.MeshBasicMaterial({ map: windowTex, transparent: true, toneMapped: false });
   const curtainGeo = new T.LatheGeometry([[0.31, 0], [0.27, 1.1], [0.13, 2.15], [0.34, 3.6], [0.36, 5.6]].map(([x, y]) => new T.Vector2(x, y)), 9);
   const bulbGeo = new T.SphereGeometry(0.13, 10, 8);
-  function buildWall(length, count) {
+  function buildWall(length, count, wallMat) {
     const g = new T.Group();
-    const H = ROOM.wallH;
-    const slab = box(length + 0.4, H, 0.4, M.wall, 0, H / 2, -0.2);
+    const H = WALL.h;
+    const slab = box(length + 0.4, H, 0.4, wallMat, 0, H / 2, -0.2);
     slab.castShadow = false; // a wall you look over should not darken the tables
     g.add(slab);
     g.add(box(length + 0.5, 0.16, 0.5, M.gold, 0, H - 0.75, -0.15));
@@ -106,14 +120,40 @@ export function createScene(canvas, labelLayer, hooks) {
     room.add(g);
     return g;
   }
+  // Outer walls disappear when you look at the rooms from behind them.
   const walls = [
-    { g: buildWall(ROOM.w, 7), show: (p) => p.z > -ROOM.d / 2 },
-    { g: buildWall(ROOM.d, 4), show: (p) => p.x > -ROOM.w / 2 },
-    { g: buildWall(ROOM.d, 4), show: (p) => p.x < ROOM.w / 2 },
+    { g: buildWall(F.w, 4, M.wall), show: (p) => p.z > back },
+    { g: buildWall(S.w, 2, M.red), show: (p) => p.z > back },
+    { g: buildWall(F.d, 2, M.wall), show: (p) => p.x > left },
+    { g: buildWall(S.d, 2, M.red), show: (p) => p.x < right },
   ];
-  walls[0].g.position.z = -ROOM.d / 2;
-  walls[1].g.position.x = -ROOM.w / 2; walls[1].g.rotation.y = Math.PI / 2;
-  walls[2].g.position.x = ROOM.w / 2; walls[2].g.rotation.y = -Math.PI / 2;
+  walls[0].g.position.set(F.x, 0, back);
+  walls[1].g.position.set(S.x, 0, back);
+  walls[2].g.position.set(left, 0, F.z); walls[2].g.rotation.y = Math.PI / 2;
+  walls[3].g.position.set(right, 0, S.z); walls[3].g.rotation.y = -Math.PI / 2;
+  // The wall between Festsaal and Roter Salon, cut low so you see both rooms,
+  // with a doorway in the middle.
+  const px = F.x + F.w / 2 + WALL.gap / 2, door = 1.8;
+  for (const s of [-1, 1]) {
+    const len = (F.d - door) / 2;
+    room.add(box(WALL.gap, 1.1, len, M.wall, px, 0.55, F.z + s * (door / 2 + len / 2)));
+    room.add(box(WALL.gap + 0.08, 0.08, len + 0.04, M.gold, px, 1.14, F.z + s * (door / 2 + len / 2)));
+  }
+  room.add(box(WALL.gap, 0.02, door, M.woodDark, px, 0.01, F.z));
+
+  // Säulenhalle: a stone floor and two rows of columns, shown only when used.
+  const hall = new T.Group();
+  scene.add(hall);
+  platform(hall, HALL.x, HALL.z, HALL.w, HALL.d);
+  floorOf(hall, HALL, canvasTexture(256, 256, drawStone), 0xffffff);
+  const colGeo = new T.CylinderGeometry(0.28, 0.32, 4.2, 20);
+  for (const [cx, cz] of HALL_COLUMNS) {
+    const col = new T.Mesh(colGeo, M.stone);
+    col.position.set(cx, 2.1, cz); col.castShadow = col.receiveShadow = true;
+    hall.add(col);
+    hall.add(box(0.8, 0.25, 0.8, M.stone, cx, 0.125, cz));
+    hall.add(box(0.8, 0.22, 0.8, M.stone, cx, 4.3, cz));
+  }
 
   /* ---------- instanced pools ---------- */
   const dummy = new T.Object3D(), mA = new T.Matrix4(), mB = new T.Matrix4(), col = new T.Color();
@@ -199,7 +239,15 @@ export function createScene(canvas, labelLayer, hooks) {
     const g = new T.Group();
     const d = tableDims(t);
     const seed = hash(t.id);
-    if (t.shape === 'round') {
+    if (t.shape === 'standing') {
+      const pts = [[0.22, 0.03], [0.14, 0.55], [0.3, 1.02], [0.4, 1.1], [0, 1.1]].map(([x, y]) => new T.Vector2(x, y));
+      const cloth = new T.Mesh(new T.LatheGeometry(pts, 24), M.ivory);
+      cloth.castShadow = cloth.receiveShadow = true;
+      g.add(cloth);
+      g.add(box(0.5, 0.05, 0.03, M.gold, 0, 0.56, 0.15));
+      const f = new T.Mesh(flameGeo, M.flame); f.position.set(0, 1.2, 0); g.add(f);
+      const c = new T.Mesh(candleGeo, M.gold); c.scale.y = 0.4; c.position.set(0, 1.14, 0); g.add(c);
+    } else if (t.shape === 'round') {
       const R = d.radius;
       const pts = [[R + 0.1, 0.03], [R + 0.06, 0.4], [R + 0.02, 0.72], [R, 0.76], [0, 0.76]].map(([x, y]) => new T.Vector2(x, y));
       const cloth = new T.Mesh(new T.LatheGeometry(pts, 40), M.ivory);
@@ -217,12 +265,12 @@ export function createScene(canvas, labelLayer, hooks) {
   /* ---------- decor ---------- */
   const items = {};
   let monogram = '';
-  function buildDance(a, b) {
+  function buildDance(a, b, w, d) {
     const g = new T.Group();
-    const tex = canvasTexture(1024, 1024, (c, w, h) => drawDance(c, w, h, a, b));
+    const tex = canvasTexture(1024, Math.round(1024 * d / w), (c, cw, ch) => drawDance(c, cw, ch, a, b));
     tex.anisotropy = 4;
-    g.add(box(7.3, 0.05, 7.3, M.wood, 0, 0.025, 0));
-    const top = new T.Mesh(new T.PlaneGeometry(7, 7), new T.MeshStandardMaterial({ map: tex, roughness: 0.35 }));
+    g.add(box(w + 0.3, 0.05, d + 0.3, M.wood, 0, 0.025, 0));
+    const top = new T.Mesh(new T.PlaneGeometry(w, d), new T.MeshStandardMaterial({ map: tex, roughness: 0.35 }));
     top.rotation.x = -Math.PI / 2; top.position.y = 0.055; top.receiveShadow = true;
     g.add(top);
     return g;
@@ -240,27 +288,27 @@ export function createScene(canvas, labelLayer, hooks) {
     }));
     for (const s of [-1, 1]) {
       const p = new T.Mesh(new T.CylinderGeometry(0.16, 0.2, 0.9, 12), M.white);
-      p.position.set(s * 2.5, 0.45, 0.5); p.castShadow = true; g.add(p);
+      p.position.set(s * 2.1, 0.45, 0.45); p.castShadow = true; g.add(p);
       g.add(blooms(40, 90 + s, (r) => {
         const a = r() * 6.28, u = r();
-        return [s * 2.5 + Math.cos(a) * 0.3 * u, 1.05 + r() * 0.35, 0.5 + Math.sin(a) * 0.3 * u, 0.09 + r() * 0.07];
+        return [s * 2.1 + Math.cos(a) * 0.3 * u, 1.05 + r() * 0.35, 0.45 + Math.sin(a) * 0.3 * u, 0.09 + r() * 0.07];
       }));
     }
     return g;
   }
-  function buildBar() {
+  function buildBar(len) {
     const g = new T.Group();
-    g.add(box(4.2, 1.0, 1.0, M.wood, 0, 0.5, 0));
-    g.add(box(4.4, 0.07, 1.15, M.marble, 0, 1.035, 0));
+    g.add(box(len - 0.15, 1.0, 0.65, M.wood, 0, 0.5, 0));
+    g.add(box(len, 0.07, 0.8, M.marble, 0, 1.035, 0));
     const r = rng(5);
     const glass = [mat(0x3f6b4a, 0.2), mat(0xc98f3c, 0.2), mat(0xe9e2cf, 0.2)];
-    for (let i = 0; i < 9; i++) {
+    for (let i = 0; i < Math.min(9, Math.round(len * 3)); i++) {
       const bottle = new T.Mesh(new T.CylinderGeometry(0.025, 0.05, 0.32, 8), glass[i % 3]);
-      bottle.position.set(-1.6 + i * 0.16 + r() * 0.05, 1.23, -0.2 + r() * 0.15);
+      bottle.position.set(-len / 2 + 0.25 + i * 0.16 + r() * 0.05, 1.23, -0.15 + r() * 0.12);
       bottle.castShadow = true;
       g.add(bottle);
     }
-    g.add(blooms(26, 31, (q) => [1.5 + (q() - 0.5) * 0.5, 1.15 + q() * 0.25, (q() - 0.5) * 0.4, 0.07 + q() * 0.06]));
+    g.add(blooms(26, 31, (q) => [len / 2 - 0.4 + (q() - 0.5) * 0.4, 1.15 + q() * 0.25, (q() - 0.5) * 0.4, 0.07 + q() * 0.06]));
     return g;
   }
 
@@ -276,12 +324,16 @@ export function createScene(canvas, labelLayer, hooks) {
     const byId = new Map(state.guests.map((g) => [g.id, g]));
 
     // decor
-    const mono = state.layout.a + '|' + state.layout.b;
+    hall.visible = !!state.layout.hall;
+    if (hallOn !== hall.visible) { hallOn = hall.visible; if (!touched) { cam.target.z = homeZ(); cam.dist = fitDist(); } }
+    const di = state.layout.items.dance, barLen = state.layout.items.bar.len;
+    const mono = [state.layout.a, state.layout.b, di.w, di.d].join('|');
+    if (items.bar && items.bar.userData.len !== barLen) { scene.remove(items.bar); items.bar = null; }
     if (mono !== monogram && items.dance) { scene.remove(items.dance); items.dance = null; }
     monogram = mono;
-    if (!items.dance) { items.dance = buildDance(state.layout.a, state.layout.b); items.dance.userData = { kind: 'item', id: 'dance' }; scene.add(items.dance); }
+    if (!items.dance) { items.dance = buildDance(state.layout.a, state.layout.b, di.w, di.d); items.dance.userData = { kind: 'item', id: 'dance' }; scene.add(items.dance); }
     if (!items.arch) { items.arch = buildArch(); items.arch.userData = { kind: 'item', id: 'arch' }; scene.add(items.arch); }
-    if (!items.bar) { items.bar = buildBar(); items.bar.userData = { kind: 'item', id: 'bar' }; scene.add(items.bar); }
+    if (!items.bar) { items.bar = buildBar(barLen); items.bar.userData = { kind: 'item', id: 'bar', len: barLen }; scene.add(items.bar); }
     for (const k of Object.keys(items)) {
       const it = state.layout.items[k];
       items[k].visible = !!it.on;
@@ -351,18 +403,21 @@ export function createScene(canvas, labelLayer, hooks) {
         }
       });
       const filled = t.seats.filter((id) => id && byId.has(id)).length;
-      labels.push({
+      if (t.seats.length || ui.tableId === t.id) labels.push({
         kind: 'table', id: t.id, pos: new T.Vector3(t.x, ui.tableId === t.id ? 2.3 : 1.55, t.z),
-        text: t.name, count: filled + '/' + t.seats.length, full: filled === t.seats.length, on: ui.tableId === t.id,
+        text: t.name, count: t.seats.length ? filled + '/' + t.seats.length : '', full: filled === t.seats.length, on: ui.tableId === t.id,
       });
     }
     for (const p of Object.values(pools)) p.end();
+    for (const a of [F, S, ...(state.layout.hall ? [HALL] : [])]) {
+      labels.push({ kind: 'area', pos: new T.Vector3(a.x, 0.05, a.z + a.d / 2 + 0.55), text: `${a.name} · ${a.w} × ${a.d} m` });
+    }
 
     // selection ring
     const selT = ui.tableId && state.tables.find((t) => t.id === ui.tableId);
     const selI = ui.itemId && state.layout.items[ui.itemId];
     if (selT) { ring.visible = true; ring.position.set(selT.x, 0.07, selT.z); ring.scale.setScalar(tableDims(selT).reach + 0.25); }
-    else if (selI && selI.on) { ring.visible = true; ring.position.set(selI.x, 0.07, selI.z); ring.scale.setScalar(ITEM_RADIUS[ui.itemId] + (ui.itemId === 'dance' ? 1.6 : 0.3)); }
+    else if (selI && selI.on) { ring.visible = true; ring.position.set(selI.x, 0.07, selI.z); ring.scale.setScalar(Math.hypot(...itemExtent(state, ui.itemId)) + 0.25); }
     else ring.visible = false;
 
     buildLabels();
@@ -395,9 +450,11 @@ export function createScene(canvas, labelLayer, hooks) {
   }
 
   /* ---------- camera ---------- */
-  const cam = { az: 0.6, pol: 0.92, dist: 30, target: new T.Vector3(0, 0.5, -0.5) };
+  let hallOn = false, touched = false;
+  const homeZ = () => (hallOn ? 6 : 0.3);
+  const cam = { az: 0.5, pol: 0.9, dist: 26, target: new T.Vector3(mid, 0.5, 0.3) };
   let goal = null, dirty = true, spin = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const fitDist = () => (camera.aspect >= 1.2 ? 35 : 35 + (1.2 - camera.aspect) * 16);
+  const fitDist = () => (hallOn ? 1.6 : 1) * (camera.aspect >= 1.2 ? 27 : 27 + (1.2 - camera.aspect) * 14);
   function applyCamera() {
     const s = Math.sin(cam.pol);
     camera.position.set(cam.target.x + cam.dist * s * Math.sin(cam.az), cam.target.y + cam.dist * Math.cos(cam.pol), cam.target.z + cam.dist * s * Math.cos(cam.az));
@@ -414,7 +471,6 @@ export function createScene(canvas, labelLayer, hooks) {
     if (!touched) cam.dist = fitDist();
     dirty = true;
   }
-  let touched = false;
   new ResizeObserver(resize).observe(canvas);
 
   /* ---------- pointer: look around, tap to pick, drag to move ---------- */
@@ -503,8 +559,8 @@ export function createScene(canvas, labelLayer, hooks) {
   function pan(dx, dy) {
     const k = cam.dist * 0.0016;
     const cx = Math.cos(cam.az), sx = Math.sin(cam.az);
-    cam.target.x = Math.max(-16, Math.min(16, cam.target.x - (dx * cx + dy * sx) * k));
-    cam.target.z = Math.max(-11, Math.min(11, cam.target.z - (-dx * sx + dy * cx) * k));
+    cam.target.x = Math.max(-10, Math.min(17, cam.target.x - (dx * cx + dy * sx) * k));
+    cam.target.z = Math.max(-7, Math.min(20, cam.target.z - (-dx * sx + dy * cx) * k));
     dirty = true;
   }
 
@@ -537,11 +593,11 @@ export function createScene(canvas, labelLayer, hooks) {
   return {
     sync,
     resize,
-    topView: () => { touched = true; flyTo({ az: 0, pol: 0.06, dist: fitDist() * 1.35, x: 0, z: 0 }); },
-    roomView: () => { touched = true; flyTo({ az: 0.6, pol: 0.92, dist: fitDist(), x: 0, z: -0.5 }); },
-    focus: (x, z) => { touched = true; flyTo({ dist: Math.min(cam.dist, 15), pol: Math.max(0.55, Math.min(cam.pol, 0.95)), x, z }); },
+    topView: () => { touched = true; flyTo({ az: 0, pol: 0.06, dist: fitDist() * 1.3, x: mid, z: homeZ() }); },
+    roomView: () => { touched = true; flyTo({ az: 0.5, pol: 0.9, dist: fitDist(), x: mid, z: homeZ() }); },
+    focus: (x, z) => { touched = true; flyTo({ dist: Math.min(cam.dist, 13), pol: Math.max(0.55, Math.min(cam.pol, 0.95)), x, z }); },
+    still: () => { spin = false; },
     isTop: () => (goal && goal.pol !== undefined ? goal.pol : cam.pol) < 0.3,
-    clamp: clampToRoom,
   };
 }
 
@@ -567,6 +623,15 @@ function drawParquet(g, w, h) {
       g.fillRect(x + 1, y * ph + 1, len - 2, ph - 2);
       x += len;
     }
+  }
+}
+
+function drawStone(g, w, h) {
+  const r = rng(21);
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
+    const v = ((x + y) % 2 ? 196 : 222) + r() * 8;
+    g.fillStyle = `rgb(${v},${v - 4},${v - 12})`;
+    g.fillRect(x * w / 2, y * h / 2, w / 2, h / 2);
   }
 }
 
@@ -605,8 +670,9 @@ function drawDance(g, w, h, a, b) {
   const text = `${(a || 'K').trim().charAt(0).toUpperCase()}&${(b || 'V').trim().charAt(0).toUpperCase()}`;
   g.fillStyle = 'rgba(92,52,30,0.82)';
   g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.font = '500 250px "Bodoni Moda", "Didot", Georgia, serif';
-  g.fillText(text, w / 2, h / 2 + 10);
-  g.fillRect(w / 2 - 190, h / 2 - 150, 380, 4);
-  g.fillRect(w / 2 - 190, h / 2 + 160, 380, 4);
+  const u = Math.min(w, h) / 1024;
+  g.font = `500 ${250 * u}px "Bodoni Moda", "Didot", Georgia, serif`;
+  g.fillText(text, w / 2, h / 2 + 10 * u);
+  g.fillRect(w / 2 - 190 * u, h / 2 - 150 * u, 380 * u, 4);
+  g.fillRect(w / 2 - 190 * u, h / 2 + 160 * u, 380 * u, 4);
 }

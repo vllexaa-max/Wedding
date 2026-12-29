@@ -1,7 +1,8 @@
 // The editor around the 3D room: guest list, table view, rules, seating list.
 import {
-  MEALS, ITEM_NAMES, ITEM_RADIUS, uid, defaultState, tableDims, seatLayout, clampToRoom, seatIndex, stats,
-  sideName, ruleStatus, unseat, seatGuest, removeGuest, addTable, resizeTable, autoSeat, seatingText,
+  MEALS, ITEM_NAMES, AREAS, activeAreas, itemExtent, uid, defaultState, tableDims, seatLayout, clampToRoom, clearance,
+  tableSizeText, DANCE_SIZES, BAR_SIZES, dancers, seatIndex, stats, sideName, ruleStatus, unseat, seatGuest, removeGuest, addTable, setHall, resizeTable,
+  autoSeat, seatingText,
 } from './model.js';
 import { store, connect } from './store.js';
 import { createScene } from './scene.js';
@@ -39,10 +40,10 @@ const scene = createScene($('scene'), $('labels'), {
     const s = store.state;
     if (d.kind === 'item') {
       const it = s.layout.items[d.id];
-      [it.x, it.z] = clampToRoom(x, z, ITEM_RADIUS[d.id]);
+      [it.x, it.z] = clampToRoom(s, x, z, ...itemExtent(s, d.id));
     } else {
       const t = s.tables.find((q) => q.id === d.id);
-      if (t) [t.x, t.z] = clampToRoom(x, z, tableDims(t).reach);
+      if (t) [t.x, t.z] = clampToRoom(s, x, z, tableDims(t).reach);
     }
     scene.sync(s, ui);
   },
@@ -96,7 +97,7 @@ function refresh() {
   document.title = `${s.layout.a} & ${s.layout.b} seating`;
   $('title').textContent = `${s.layout.a} & ${s.layout.b}`;
   $('subtitle').textContent = ui.mode === 'view'
-    ? `${s.layout.venue}, ${plural(st.tables, 'table')}`
+    ? `${s.layout.venue}, ${activeAreas(s).map((a) => a.name).join(' + ')}`
     : `${st.seated} of ${plural(st.guests, 'guest')} seated · ${st.seats} chairs`;
   $('btn-undo').disabled = !store.undo.length;
   $('btn-view').textContent = scene.isTop() ? 'Room view' : 'From above';
@@ -267,15 +268,25 @@ function tableView() {
   const byId = new Map(s.guests.map((g) => [g.id, g]));
   const edit = (fn) => store.change((st) => fn(st.tables.find((x) => x.id === t.id), st));
   const filled = t.seats.filter(Boolean).length;
+  const standing = t.shape === 'standing';
+  const c = clearance(s, t);
+  const cm = (v) => (v <= 0 ? 'touching' : v < 1 ? Math.round(v * 100) + ' cm' : v.toFixed(1) + ' m');
+  const tight = c.toTable < 0.4 || c.toWall < 0.3;
+  const room = h('p', { class: tight ? 'alert' : 'note' },
+    `${tableSizeText(t)}, in the ${c.area.name}. ` +
+    (c.other ? `${cm(c.toTable)} of free floor to ${c.other.name}` : 'No other table nearby') +
+    `, ${cm(c.toWall)} to the nearest wall` + (standing ? '.' : ', measured from the chair backs.') +
+    (tight ? ' That is tight: people need about 40 cm to pass behind a chair.' : ''));
   const turn = (d) => edit((x) => { x.r = Math.round((x.r + d) / (Math.PI / 12)) * (Math.PI / 12); });
   const shape = (k, label) => h('button', { type: 'button', 'aria-pressed': String(t.shape === k), onclick: () => edit((x) => { x.shape = k; if (k === 'long' && x.seats.length % 2) x.seats.push(null); }) }, label);
   return [
     h('div', { class: 'row spread' },
       h('button', { class: 'btn small quiet', type: 'button', onclick: () => { ui.tableId = null; ui.tab = 'layout'; refresh(); } }, '‹ All tables'),
-      h('span', { class: 'note' }, `${filled} of ${t.seats.length} taken`)),
+      h('span', { class: 'note' }, standing ? 'For standing guests' : `${filled} of ${t.seats.length} taken`)),
     h('label', { class: 'field' }, 'Table name',
       h('input', { id: 'table-name', value: t.name, maxlength: 40, onchange: (e) => { const v = e.target.value.trim(); if (v) edit((x) => { x.name = v; }); } })),
-    h('div', { class: 'row' },
+    room,
+    standing ? null : h('div', { class: 'row' },
       h('div', { class: 'stepper', role: 'group', 'aria-label': 'Chairs' },
         h('button', { type: 'button', 'aria-label': 'One chair fewer', onclick: () => changeSeats(t, -1) }, '−'),
         h('output', {}, String(t.seats.length)),
@@ -283,8 +294,8 @@ function tableView() {
       t.shape === 'head' ? null : h('div', { class: 'seg' }, shape('round', 'Round'), shape('long', 'Long')),
       h('button', { class: 'btn', type: 'button', 'aria-label': 'Turn left', title: 'Turn left', onclick: () => turn(Math.PI / 12) }, '↺'),
       h('button', { class: 'btn', type: 'button', 'aria-label': 'Turn right', title: 'Turn right', onclick: () => turn(-Math.PI / 12) }, '↻')),
-    diagram(t, byId),
-    h('ul', { class: 'list' }, t.seats.map((gid, i) => {
+    standing ? null : diagram(t, byId),
+    standing ? null : h('ul', { class: 'list' }, t.seats.map((gid, i) => {
       const g = gid && byId.get(gid);
       return h('li', { class: 'item' },
         h('button', { class: 'main', type: 'button', onclick: () => (g ? guestDialog(g.id) : seatPicker(t.id, i)) },
@@ -360,18 +371,46 @@ function layoutView() {
   const add = (shape) => { const t = store.change((st) => addTable(st, shape)); openTable(t.id); };
   const item = (k) => {
     const it = s.layout.items[k];
-    const set = (fn) => store.change((st) => fn(st.layout.items[k]));
+    const set = (fn) => store.change((st) => { fn(st.layout.items[k]); const x = st.layout.items[k]; [x.x, x.z] = clampToRoom(st, x.x, x.z, ...itemExtent(st, k)); });
+    let size = null, meta = '3.1 m wide, 3.5 m high';
+    if (k === 'dance') {
+      meta = `Room for about ${dancers(it.w, it.d)} dancing at once`;
+      const now = `${it.w}x${it.d}`;
+      const list = DANCE_SIZES.some(([w, d]) => `${w}x${d}` === now) ? DANCE_SIZES : [...DANCE_SIZES, [it.w, it.d]];
+      size = h('select', { class: 'input pick', id: 'size-dance', 'aria-label': 'Dance floor size', onchange: (e) => { const [w, d] = e.target.value.split('x').map(Number); set((x) => { x.w = w; x.d = d; }); } },
+        list.map(([w, d]) => h('option', { value: `${w}x${d}`, selected: `${w}x${d}` === now }, `${w} × ${d} m`)));
+    }
+    if (k === 'bar') {
+      const preset = BAR_SIZES.find(([len]) => len === it.len);
+      meta = preset ? preset[1].charAt(0).toUpperCase() + preset[1].slice(1) : '0.8 m deep';
+      const list = preset ? BAR_SIZES : [...BAR_SIZES, [it.len, '']];
+      size = h('select', { class: 'input pick', id: 'size-bar', 'aria-label': 'Bar length', onchange: (e) => set((x) => { x.len = Number(e.target.value); }) },
+        list.map(([len]) => h('option', { value: len, selected: len === it.len }, `${len} m long`)));
+    }
     return h('li', { class: 'item' },
       h('label', { class: 'main' },
         h('input', { type: 'checkbox', id: 'item-' + k, checked: it.on, onchange: (e) => set((x) => { x.on = e.target.checked; }) }),
-        h('span', { class: 'name' }, ITEM_NAMES[k])),
+        h('span', { class: 'text' }, h('span', { class: 'name' }, ITEM_NAMES[k]),
+          h('span', { class: 'meta' }, meta))),
+      it.on ? size : null,
       it.on ? h('button', { class: 'btn small quiet', type: 'button', 'aria-label': `Turn the ${ITEM_NAMES[k].toLowerCase()}`, onclick: () => set((x) => { x.r = (Math.round(x.r / (Math.PI / 4)) + 1) * (Math.PI / 4); }) }, 'Turn') : null);
   };
+  const kind = { round: 'Round', long: 'Long', head: 'Long', standing: 'Standing' };
   return [
-    h('p', { class: 'note' }, 'Drag tables, the dance floor, the arch and the bar around the room. Tap a table to name it and choose its chairs.'),
+    h('p', { class: 'note' }, 'Everything is drawn to scale. Drag tables, the dance floor, the arch and the bar around and between the rooms. Tap a table to name it, size it and see how much floor is left around it.'),
     h('div', { class: 'row' },
-      h('button', { class: 'btn primary', type: 'button', onclick: () => add('round') }, 'Add a round table'),
-      h('button', { class: 'btn', type: 'button', onclick: () => add('long') }, 'Add a long table')),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => add('round') }, 'Round table'),
+      h('button', { class: 'btn', type: 'button', onclick: () => add('long') }, 'Long table'),
+      h('button', { class: 'btn', type: 'button', onclick: () => add('standing') }, 'Standing table')),
+    h('h3', {}, 'Rooms'),
+    h('ul', { class: 'list' },
+      [AREAS.fest, AREAS.salon].map((a) => h('li', { class: 'item' }, h('span', { class: 'main' }, h('span', { class: 'text' },
+        h('span', { class: 'name' }, a.name), h('span', { class: 'meta' }, `${a.w} × ${a.d} m${a.key === 'salon' ? ', to the right of the Festsaal' : ''}`))))),
+      h('li', { class: 'item' },
+        h('label', { class: 'main' },
+          h('input', { type: 'checkbox', id: 'use-hall', checked: s.layout.hall, onchange: (e) => { const on = e.target.checked; store.change((st) => setHall(st, on)); scene.roomView(); } }),
+          h('span', { class: 'text' }, h('span', { class: 'name' }, 'Säulenhalle for the reception'),
+            h('span', { class: 'meta' }, `About ${AREAS.hall.w} × ${AREAS.hall.d} m, standing tables, no seating`))))),
     h('h3', {}, 'Tables'),
     h('ul', { class: 'list' }, s.tables.map((t) => {
       const n = t.seats.filter(Boolean).length;
@@ -379,11 +418,12 @@ function layoutView() {
         h('button', { class: 'main', type: 'button', onclick: () => openTable(t.id) },
           h('span', { class: 'text' },
             h('span', { class: 'name' }, t.name),
-            h('span', { class: 'meta' }, `${t.shape === 'round' ? 'Round' : 'Long'}, ${n} of ${t.seats.length} chairs taken`))),
-        h('span', { class: 'pill ' + (n === t.seats.length ? 'ok' : 'waiting') }, n === t.seats.length ? 'Full' : `${t.seats.length - n} free`));
+            h('span', { class: 'meta' }, t.seats.length ? `${kind[t.shape]}, ${tableSizeText(t)}, ${n} of ${t.seats.length} chairs taken` : `Standing, ${tableSizeText(t)}`))),
+        t.seats.length ? h('span', { class: 'pill ' + (n === t.seats.length ? 'ok' : 'waiting') }, n === t.seats.length ? 'Full' : `${t.seats.length - n} free`) : null);
     })),
-    h('h3', {}, 'In the room'),
+    h('h3', {}, 'In the rooms'),
     h('ul', { class: 'list' }, Object.keys(ITEM_NAMES).map(item)),
+    h('p', { class: 'note' }, 'The sizes offered are the ones hire companies usually stock. Allow about half a square metre per person dancing, and expect a third to half of your guests on the floor at once.'),
   ];
 }
 
@@ -441,7 +481,7 @@ function listView() {
       : `${byId.get(r.a).name} and ${byId.get(r.b).name} should be kept apart but share ${idx.get(r.a).table.name}.`)),
     loose.length ? h('div', { class: 'card' }, h('h3', {}, `Not seated yet (${loose.length})`), h('p', {}, loose.map((g) => g.name).join(', '))) : null,
     h('button', { class: 'btn primary', type: 'button', onclick: copyList }, 'Copy the seating list'),
-    s.tables.map((t) => h('div', { class: 'card' },
+    s.tables.filter((t) => t.seats.length).map((t) => h('div', { class: 'card' },
       h('div', { class: 'row spread' }, h('h2', {}, t.name),
         h('button', { class: 'btn small quiet', type: 'button', onclick: () => openTable(t.id) }, 'Open')),
       t.seats.some(Boolean)
@@ -543,7 +583,7 @@ function toast(text, undo = false) {
 }
 
 /* ---------- wiring ---------- */
-$('btn-start').addEventListener('click', () => { ui.mode = 'edit'; ui.sheet = 'half'; refresh(); });
+$('btn-start').addEventListener('click', () => { ui.mode = 'edit'; ui.sheet = 'half'; scene.still(); refresh(); });
 $('btn-done').addEventListener('click', () => { ui.mode = 'view'; ui.armed = ui.tableId = ui.itemId = null; refresh(); scene.roomView(); });
 $('btn-undo').addEventListener('click', () => store.undoLast());
 $('btn-view').addEventListener('click', () => { if (scene.isTop()) scene.roomView(); else scene.topView(); refresh(); });
