@@ -12,7 +12,7 @@ export const AREAS = {
 };
 export const HALL_COLUMNS = [-8, -4, 0, 4, 8].flatMap((dx) => [[AREAS.hall.x + dx, AREAS.hall.z - 2], [AREAS.hall.x + dx, AREAS.hall.z + 2]]);
 export const activeAreas = (state) => [AREAS.fest, AREAS.salon, ...(state.layout.hall ? [AREAS.hall] : [])];
-export const LAYOUT_VERSION = 2;
+export const LAYOUT_VERSION = 3;
 
 export const MEALS = [
   ['standard', 'Standard'],
@@ -39,10 +39,13 @@ export function itemExtent(state, k) {
 
 export const uid = (p) => p + Math.random().toString(36).slice(2, 10);
 
+// Eight round tables of ten for about 80 guests: the roomiest arrangement in the
+// Festsaal, with at least 50 cm between chair backs and 40 cm to the walls.
 const SPOTS = [
-  [-5.4, -3.1], [5.4, -3.1],
-  [-5.4, 0.1], [-1.82, 0.1], [1.82, 0.1], [5.4, 0.1],
-  [-3.7, 3.15], [0, 3.15], [3.7, 3.15],
+  [-5.2, -2.9], [5.2, -2.9],
+  [-1.9, -1.0], [1.9, -1.0],
+  [-5.2, 1.0], [5.2, 1.0],
+  [-1.9, 2.95], [1.9, 2.95],
 ];
 const defaultItems = () => ({
   dance: { x: 10.95, z: -1.7, r: 0, on: true, w: 5, d: 5 },
@@ -79,7 +82,7 @@ export function normalize(s) {
     out.layout.items[k] = { ...d.layout.items[k], ...((s && s.layout && s.layout.items && s.layout.items[k]) || {}) };
   }
   const old = !(s && s.layout && s.layout.v === LAYOUT_VERSION); // saved before the room got its real size
-  if (old) out.layout.items = defaultItems();
+  if (old && !(s && s.layout && s.layout.v >= 2)) out.layout.items = defaultItems();
   out.layout.v = LAYOUT_VERSION;
   out.layout.hall = !!out.layout.hall;
   const dance = out.layout.items.dance, size = Number(dance.size) || 0;
@@ -125,6 +128,8 @@ export function normalize(s) {
     for (const t of tables) {
       if (t.shape === 'head') [t.x, t.z, t.r] = [0, -3.7, 0];
       else if (t.shape === 'round' && spot < SPOTS.length) [t.x, t.z] = SPOTS[spot++];
+      else if (t.shape === 'round' && /^t\d+$/.test(t.id) && !t.seats.some(Boolean)) continue; // an untouched spare table
+      else if (t.shape === 'standing') { /* stays where it stands */ }
       else [t.x, t.z] = freeSpot(out, t);
       out.tables.push(t);
     }
