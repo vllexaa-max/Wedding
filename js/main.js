@@ -1,7 +1,7 @@
 // The editor around the 3D room: guest list, table view, rules, seating list.
 import {
   MEALS, ITEM_NAMES, AREAS, activeAreas, itemExtent, uid, defaultState, tableDims, seatLayout, clampToRoom, clearance,
-  tableSizeText, DANCE_SIZES, BAR_SIZES, dancers, seatIndex, stats, sideName, ruleStatus, unseat, seatGuest, removeGuest, addTable, setHall, resizeTable,
+  tableSizeText, tableExtent, stock, setRow, CASTLE, TABLE_KINDS, DANCE_SIZES, BAR_SIZES, dancers, seatIndex, stats, sideName, ruleStatus, unseat, seatGuest, removeGuest, addTable, setHall, resizeTable,
   autoSeat, seatingText,
 } from './model.js';
 import { store, connect } from './store.js';
@@ -43,7 +43,7 @@ const scene = createScene($('scene'), $('labels'), {
       [it.x, it.z] = clampToRoom(s, x, z, ...itemExtent(s, d.id));
     } else {
       const t = s.tables.find((q) => q.id === d.id);
-      if (t) [t.x, t.z] = clampToRoom(s, x, z, tableDims(t).reach);
+      if (t) [t.x, t.z] = clampToRoom(s, x, z, ...tableExtent(t));
     }
     scene.sync(s, ui);
   },
@@ -270,15 +270,17 @@ function tableView() {
   const filled = t.seats.filter(Boolean).length;
   const standing = t.shape === 'standing';
   const c = clearance(s, t);
-  const cm = (v) => (v <= 0 ? 'touching' : v < 1 ? Math.round(v * 100) + ' cm' : v.toFixed(1) + ' m');
+  const cm = (v) => (v < 1 ? Math.round(v * 100) + ' cm' : v.toFixed(1) + ' m');
   const tight = c.toTable < 0.4 || c.toWall < 0.3;
   const room = h('p', { class: tight ? 'alert' : 'note' },
     `${tableSizeText(t)}, in the ${c.area.name}. ` +
-    (c.other ? `${cm(c.toTable)} of free floor to ${c.other.name}` : 'No other table nearby') +
-    `, ${cm(c.toWall)} to the nearest wall` + (standing ? '.' : ', measured from the chair backs.') +
+    (!c.other ? 'No other table nearby' : c.toTable <= 0 ? `It runs into ${c.other.name}` : `${cm(c.toTable)} of free floor to ${c.other.name}`) +
+    (c.toWall <= 0 ? ', and it is right against the wall' : `, ${cm(c.toWall)} to the nearest wall`) + (standing ? '.' : ', measured from the chair backs.') +
     (tight ? ' That is tight: people need about 40 cm to pass behind a chair.' : ''));
-  const turn = (d) => edit((x) => { x.r = Math.round((x.r + d) / (Math.PI / 12)) * (Math.PI / 12); });
-  const shape = (k, label) => h('button', { type: 'button', 'aria-pressed': String(t.shape === k), onclick: () => edit((x) => { x.shape = k; if (k === 'long' && x.seats.length % 2) x.seats.push(null); }) }, label);
+  const turn = (d) => edit((x, st) => { x.r = Math.round((x.r + d) / (Math.PI / 12)) * (Math.PI / 12); [x.x, x.z] = clampToRoom(st, x.x, x.z, ...tableExtent(x)); });
+  const dims = tableDims(t);
+  const row = (t.shape === 'rect' && dims.wid < 1) || t.shape === 'head';
+  const step = (d) => changeSeats(t, d, row);
   return [
     h('div', { class: 'row spread' },
       h('button', { class: 'btn small quiet', type: 'button', onclick: () => { ui.tableId = null; ui.tab = 'layout'; refresh(); } }, '‹ All tables'),
@@ -287,11 +289,10 @@ function tableView() {
       h('input', { id: 'table-name', value: t.name, maxlength: 40, onchange: (e) => { const v = e.target.value.trim(); if (v) edit((x) => { x.name = v; }); } })),
     room,
     standing ? null : h('div', { class: 'row' },
-      h('div', { class: 'stepper', role: 'group', 'aria-label': 'Chairs' },
-        h('button', { type: 'button', 'aria-label': 'One chair fewer', onclick: () => changeSeats(t, -1) }, '−'),
-        h('output', {}, String(t.seats.length)),
-        h('button', { type: 'button', 'aria-label': 'One more chair', onclick: () => changeSeats(t, 1) }, '+')),
-      t.shape === 'head' ? null : h('div', { class: 'seg' }, shape('round', 'Round'), shape('long', 'Long')),
+      row || t.shape === 'round' ? h('div', { class: 'stepper', role: 'group', 'aria-label': row ? 'Tables in the row' : 'Chairs' },
+        h('button', { type: 'button', 'aria-label': row ? 'One table shorter' : 'One chair fewer', onclick: () => step(-1) }, '−'),
+        h('output', {}, row ? `${dims.mods} × table` : `${t.seats.length} chairs`),
+        h('button', { type: 'button', 'aria-label': row ? 'One table longer' : 'One more chair', onclick: () => step(1) }, '+')) : null,
       h('button', { class: 'btn', type: 'button', 'aria-label': 'Turn left', title: 'Turn left', onclick: () => turn(Math.PI / 12) }, '↺'),
       h('button', { class: 'btn', type: 'button', 'aria-label': 'Turn right', title: 'Turn right', onclick: () => turn(-Math.PI / 12) }, '↻')),
     standing ? null : diagram(t, byId),
@@ -314,9 +315,13 @@ function tableView() {
   ];
 }
 
-function changeSeats(t, d) {
+function changeSeats(t, d, row) {
   let dropped = [];
-  store.change((st) => { dropped = resizeTable(st.tables.find((x) => x.id === t.id), t.seats.length + d * (t.shape === 'long' ? 2 : 1)); });
+  store.change((st) => {
+    const x = st.tables.find((q) => q.id === t.id);
+    dropped = row ? setRow(x, tableDims(x).mods + d) : resizeTable(x, x.seats.length + d);
+    [x.x, x.z] = clampToRoom(st, x.x, x.z, ...tableExtent(x));
+  });
   if (dropped.length) toast(`${plural(dropped.length, 'guest')} lost their chair.`, true);
 }
 
@@ -372,13 +377,13 @@ function layoutView() {
   const item = (k) => {
     const it = s.layout.items[k];
     const set = (fn) => store.change((st) => { fn(st.layout.items[k]); const x = st.layout.items[k]; [x.x, x.z] = clampToRoom(st, x.x, x.z, ...itemExtent(st, k)); });
-    let size = null, meta = '3.1 m wide, 3.5 m high';
+    let size = null, meta = { arch: '3.1 m wide, 3.5 m high', lectern: 'From the castle, for speeches', screen: `From the castle, €${CASTLE.projector}` }[k];
     if (k === 'dance') {
-      meta = `Room for about ${dancers(it.w, it.d)} dancing at once`;
+      meta = `Room for about ${dancers(it.w, it.d)} dancing at once` + (it.w === CASTLE.dance[0] && it.d === CASTLE.dance[1] ? '. This is the castle’s own floor' : '');
       const now = `${it.w}x${it.d}`;
       const list = DANCE_SIZES.some(([w, d]) => `${w}x${d}` === now) ? DANCE_SIZES : [...DANCE_SIZES, [it.w, it.d]];
       size = h('select', { class: 'input pick', id: 'size-dance', 'aria-label': 'Dance floor size', onchange: (e) => { const [w, d] = e.target.value.split('x').map(Number); set((x) => { x.w = w; x.d = d; }); } },
-        list.map(([w, d]) => h('option', { value: `${w}x${d}`, selected: `${w}x${d}` === now }, `${w} × ${d} m`)));
+        list.map(([w, d]) => h('option', { value: `${w}x${d}`, selected: `${w}x${d}` === now }, `${w} × ${d} m` + (w === CASTLE.dance[0] && d === CASTLE.dance[1] ? ' (castle)' : ''))));
     }
     if (k === 'bar') {
       const preset = BAR_SIZES.find(([len]) => len === it.len);
@@ -395,13 +400,13 @@ function layoutView() {
       it.on ? size : null,
       it.on ? h('button', { class: 'btn small quiet', type: 'button', 'aria-label': `Turn the ${ITEM_NAMES[k].toLowerCase()}`, onclick: () => set((x) => { x.r = (Math.round(x.r / (Math.PI / 4)) + 1) * (Math.PI / 4); }) }, 'Turn') : null);
   };
-  const kind = { round: 'Round', long: 'Long', head: 'Long', standing: 'Standing' };
   return [
     h('p', { class: 'note' }, 'Everything is drawn to scale. Drag tables, the dance floor, the arch and the bar around and between the rooms. Tap a table to name it, size it and see how much floor is left around it.'),
-    h('div', { class: 'row' },
-      h('button', { class: 'btn primary', type: 'button', onclick: () => add('round') }, 'Round table'),
-      h('button', { class: 'btn', type: 'button', onclick: () => add('long') }, 'Long table'),
-      h('button', { class: 'btn', type: 'button', onclick: () => add('standing') }, 'Standing table')),
+    h('h3', {}, 'Add from the castle’s furniture'),
+    h('ul', { class: 'list' }, Object.entries(TABLE_KINDS).map(([k, def]) => h('li', { class: 'item' },
+      h('span', { class: 'main' }, h('span', { class: 'text' }, h('span', { class: 'name' }, def.label), h('span', { class: 'meta' }, def.hint))),
+      h('button', { class: 'btn small' + (k === 'single' ? ' primary' : ''), type: 'button', 'aria-label': `Add a ${def.label.toLowerCase()}`, onclick: () => add(k) }, 'Add')))),
+    stockCard(s),
     h('h3', {}, 'Rooms'),
     h('ul', { class: 'list' },
       [AREAS.fest, AREAS.salon].map((a) => h('li', { class: 'item' }, h('span', { class: 'main' }, h('span', { class: 'text' },
@@ -418,13 +423,29 @@ function layoutView() {
         h('button', { class: 'main', type: 'button', onclick: () => openTable(t.id) },
           h('span', { class: 'text' },
             h('span', { class: 'name' }, t.name),
-            h('span', { class: 'meta' }, t.seats.length ? `${kind[t.shape]}, ${tableSizeText(t)}, ${n} of ${t.seats.length} chairs taken` : `Standing, ${tableSizeText(t)}`))),
+            h('span', { class: 'meta' }, t.seats.length ? `${t.shape === 'round' ? 'Round, ' : ''}${tableSizeText(t)}, ${n} of ${t.seats.length} seats taken` : `Standing, ${tableSizeText(t)}`))),
         t.seats.length ? h('span', { class: 'pill ' + (n === t.seats.length ? 'ok' : 'waiting') }, n === t.seats.length ? 'Full' : `${t.seats.length - n} free`) : null);
     })),
     h('h3', {}, 'In the rooms'),
     h('ul', { class: 'list' }, Object.keys(ITEM_NAMES).map(item)),
-    h('p', { class: 'note' }, 'The sizes offered are the ones hire companies usually stock. Allow about half a square metre per person dancing, and expect a third to half of your guests on the floor at once.'),
+    h('p', { class: 'note' }, 'The castle has a 5 × 4 m mobile dance floor; the other sizes are ones hire companies usually stock. Allow about half a square metre per person dancing, and expect a third to half of your guests on the floor at once.'),
   ];
+}
+
+// The plan's furniture counted against what the castle has (wedding folder 2027, page 5).
+function stockCard(s) {
+  const u = stock(s);
+  const line = (used, have, what) => h('li', {}, `${used} of ${have} ${what}`, used > have ? h('small', {}, ' · more than the castle has') : null);
+  return h('div', { class: 'card' },
+    h('h3', {}, 'Castle stock in this plan'),
+    h('ol', { class: 'plain' },
+      line(u.tables, CASTLE.tables, 'tables (80 × 120 cm)'),
+      line(u.chairs, `about ${CASTLE.chairs}`, 'gold chairs'),
+      line(u.standing, CASTLE.standing, `standing tables${u.standing ? `: €${u.standing * CASTLE.standingCover} with covers, €${u.standing * CASTLE.standingPlain} without` : ''}`),
+      line(u.tavern, CASTLE.tavern, 'wine tavern sets'),
+      u.round ? h('li', {}, `${plural(u.round, 'round table')} to hire elsewhere: the castle has none`) : null),
+    u.tables > CASTLE.tables || u.chairs > CASTLE.chairs || u.standing > CASTLE.standing || u.tavern > CASTLE.tavern
+      ? h('p', { class: 'alert' }, 'This plan needs more than the castle keeps in the house.') : null);
 }
 
 /* ---------- Rules ---------- */

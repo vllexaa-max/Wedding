@@ -21,7 +21,23 @@ export const MEALS = [
   ['child', 'Child menu'],
 ];
 
-export const ITEM_NAMES = { dance: 'Dance floor', arch: 'Floral arch', bar: 'Bar' };
+export const ITEM_NAMES = { dance: 'Dance floor', arch: 'Floral arch', bar: 'Bar', lectern: 'Lectern', screen: 'Screen and projector' };
+
+// What Schloss Eckartsau has in the house, from its 2027 wedding folder (page 5):
+// 80 x 120 cm tables used singly for 6, doubled for 8 or in long rows, gold
+// chairs, standing tables, wine tavern sets and a 5 x 4 m mobile dance floor.
+export const CASTLE = {
+  tables: 100, chairs: 300, standing: 10, tavern: 10, dance: [5, 4],
+  standingCover: 35, standingPlain: 20, projector: 100,
+};
+export const TABLE_KINDS = {
+  single: { label: 'Single table', hint: '80 × 120 cm, 6 chairs', shape: 'rect', len: 1.2, wid: 0.8 },
+  double: { label: 'Double table', hint: 'two tables, 8 chairs', shape: 'rect', len: 1.6, wid: 1.2 },
+  row: { label: 'Long row', hint: 'tables end to end', shape: 'rect', len: 3.6, wid: 0.8 },
+  tavern: { label: 'Wine tavern set', hint: 'table and two benches, 8 seats', shape: 'tavern', len: 2.2, wid: 0.5 },
+  standing: { label: 'Standing table', hint: 'for the reception', shape: 'standing' },
+  round: { label: 'Round table', hint: 'hired in, not castle stock', shape: 'round' },
+};
 // Half-width and half-depth of each piece of decor, for keeping it inside a room.
 // Sizes hire companies commonly offer. Dance floors come in 1 m panels; allow
 // roughly half a square metre per person dancing. A bar needs about 1.5 to 2 m
@@ -33,7 +49,8 @@ export const dancers = (w, d) => Math.round((w * d) / 0.5 / 5) * 5;
 
 export function itemExtent(state, k) {
   const it = state.layout.items[k];
-  const base = k === 'dance' ? [it.w / 2 + 0.15, it.d / 2 + 0.15] : k === 'arch' ? [2.5, 0.5] : [it.len / 2 + 0.1, 0.5];
+  const base = k === 'dance' ? [it.w / 2 + 0.15, it.d / 2 + 0.15] : k === 'arch' ? [2.5, 0.5] : k === 'bar' ? [it.len / 2 + 0.1, 0.5]
+    : k === 'screen' ? [1.3, 0.5] : [0.4, 0.4];
   return Math.abs(Math.sin(it.r)) > 0.7 ? [base[1], base[0]] : base;
 }
 
@@ -51,6 +68,8 @@ const defaultItems = () => ({
   dance: { x: 10.95, z: -1.7, r: 0, on: true, w: 5, d: 5 },
   arch: { x: 0, z: -4.45, r: 0, on: true },
   bar: { x: 10.95, z: 3.9, r: 0, on: true, len: 3 },
+  lectern: { x: -2.6, z: -4.3, r: 0, on: false },
+  screen: { x: -5.6, z: -4.4, r: 0, on: false },
 });
 
 export function defaultState() {
@@ -59,7 +78,7 @@ export function defaultState() {
     seats: Array(10).fill(null), x, z, r: 0,
   }));
   tables.unshift({
-    id: 'thead', n: 0, name: 'Sweetheart table', shape: 'head',
+    id: 'thead', n: 0, name: 'Sweetheart table', shape: 'head', len: 1.2, wid: 0.8,
     seats: ['g-a', 'g-b'], x: 0, z: -3.7, r: 0,
   });
   return {
@@ -106,18 +125,27 @@ export function normalize(s) {
   const seen = new Set();
   for (const t of (s && s.tables) || []) {
     if (!t || !t.id) continue;
-    const seats = (Array.isArray(t.seats) ? t.seats : []).slice(0, 24).map((id) => {
+    const seats = (Array.isArray(t.seats) ? t.seats : []).slice(0, 60).map((id) => {
       if (!id || !known.has(id) || seen.has(id)) return null;
       seen.add(id);
       return id;
     });
-    const shape = ['round', 'long', 'head', 'standing'].includes(t.shape) ? t.shape : 'round';
-    if (shape === 'standing') seats.length = 0;
-    else while (seats.length < 1) seats.push(null);
-    out.tables.push({
+    const shape = t.shape === 'long' ? 'rect' : ['round', 'rect', 'tavern', 'head', 'standing'].includes(t.shape) ? t.shape : 'round';
+    const table = {
       id: String(t.id), n: Number(t.n) || 0, name: String(t.name || 'Table').slice(0, 40),
       shape, seats, x: num(t.x), z: num(t.z), r: num(t.r),
-    });
+    };
+    if (shape === 'rect' || shape === 'head') {
+      // Tables saved before the castle's 80 x 120 cm tables: nearest whole number of them.
+      const guess = shape === 'head' ? Math.ceil(seats.length / 2) : Math.round((seats.length - 2) / 4);
+      const double = Number(t.wid) === 1.2;
+      table.wid = double ? 1.2 : 0.8;
+      table.len = double ? 1.6 : 1.2 * Math.max(1, Math.min(12, Math.round((Number(t.len) || guess * 1.2) / 1.2)));
+    }
+    if (shape === 'tavern') { table.len = 2.2; table.wid = 0.5; }
+    if (shape === 'round') while (seats.length < 1) seats.push(null);
+    else fitSeats(table, tableDims(table).cap);
+    out.tables.push(table);
   }
   out.tables.sort((p, q) => p.n - q.n);
   if (old) {
@@ -147,18 +175,31 @@ const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 
 export function tableDims(t) {
   const n = t.seats.length;
-  if (t.shape === 'standing') return { radius: 0.4, reach: 0.75 };
+  if (t.shape === 'standing') return { radius: 0.4, reach: 0.75, cap: 0, mods: 1 };
   if (t.shape === 'round') {
     const radius = Math.min(1.25, Math.max(0.6, 0.5 + n * 0.04));
-    return { radius, reach: radius + 0.75 };
+    return { radius, reach: radius + 0.75, cap: n, mods: 0 };
   }
-  const perSide = t.shape === 'head' ? n : Math.ceil(n / 2);
-  const len = Math.max(1.4, perSide * 0.64 + 0.3);
-  return { len, wid: 1.0, perSide, reach: t.shape === 'head' ? Math.max(len / 2 + 0.1, 1.0) : Math.hypot(len / 2, 1.1) };
+  const len = t.len || 1.2, wid = t.wid || 0.8;
+  // One chair per 60 cm of edge; a tavern bench takes four a side.
+  const side = t.shape === 'tavern' ? 4 : Math.floor(len / 0.6 + 0.01);
+  const end = t.shape === 'rect' ? Math.floor(wid / 0.6 + 0.01) : 0;
+  const cap = t.shape === 'head' ? side : side * 2 + end * 2;
+  const mods = t.shape === 'tavern' ? 0 : wid > 1 ? 2 : Math.round(len / 1.2);
+  return { len, wid, side, end, cap, mods, reach: Math.hypot(len / 2 + (end ? 0.65 : 0.1), wid / 2 + 0.65) };
 }
 
-// Seats in the table's own frame. rot is the chair's turn about the vertical axis;
-// a chair with rot 0 sits on the +z side and faces -z.
+// Half-width and half-depth of the floor a table takes with its chairs, as it is turned.
+export function tableExtent(t) {
+  const d = tableDims(t);
+  if (d.radius) return [d.reach, d.reach];
+  const a = d.len / 2 + (d.end ? 0.65 : 0.1), b = d.wid / 2 + 0.65;
+  const c = Math.abs(Math.cos(t.r)), s = Math.abs(Math.sin(t.r));
+  return [a * c + b * s, a * s + b * c];
+}
+
+// Seats in the table's own frame, going round the table. rot is the chair's turn
+// about the vertical axis; a chair with rot 0 sits on the +z side and faces -z.
 export function seatLayout(t) {
   const n = t.seats.length;
   const d = tableDims(t);
@@ -172,14 +213,12 @@ export function seatLayout(t) {
     }
     return out;
   }
-  const off = d.wid / 2 + 0.4;
-  for (let i = 0; i < n; i++) {
-    const back = t.shape === 'head' || i < d.perSide;
-    const k = back ? i : i - d.perSide;
-    const count = back ? d.perSide : n - d.perSide;
-    const x = (k - (count - 1) / 2) * 0.64;
-    out.push(back ? { x, z: -off, rot: Math.PI } : { x: -x, z: off, rot: 0 });
-  }
+  const off = d.wid / 2 + (t.shape === 'tavern' ? 0.32 : 0.4), pitch = d.len / d.side;
+  for (let k = 0; k < d.side; k++) out.push({ x: (k - (d.side - 1) / 2) * pitch, z: -off, rot: Math.PI });
+  if (t.shape === 'head') return out;
+  for (let k = 0; k < d.end; k++) out.push({ x: d.len / 2 + 0.4, z: (k - (d.end - 1) / 2) * (d.wid / d.end), rot: Math.PI / 2 });
+  for (let k = 0; k < d.side; k++) out.push({ x: -(k - (d.side - 1) / 2) * pitch, z: off, rot: 0 });
+  for (let k = 0; k < d.end; k++) out.push({ x: -d.len / 2 - 0.4, z: -(k - (d.end - 1) / 2) * (d.wid / d.end), rot: -Math.PI / 2 });
   return out;
 }
 
@@ -201,42 +240,62 @@ export function clampToRoom(state, x, z, hx, hz = hx) {
   return [a.x + Math.max(-mx, Math.min(mx, x - a.x)), a.z + Math.max(-mz, Math.min(mz, z - a.z))];
 }
 
+// Gap between two floor rectangles given by centre and half-extents; negative when they overlap.
+function gap(ax, az, [ahx, ahz], bx, bz, [bhx, bhz]) {
+  const gx = Math.abs(ax - bx) - ahx - bhx, gz = Math.abs(az - bz) - ahz - bhz;
+  return gx > 0 && gz > 0 ? Math.hypot(gx, gz) : Math.max(gx, gz);
+}
+
 // Free floor around a table, in metres: to the nearest other table (chair back
 // to chair back) and to the nearest wall of its room.
 export function clearance(state, t) {
-  const reach = tableDims(t).reach;
+  const ext = tableExtent(t), round = !!tableDims(t).radius;
   let toTable = Infinity, other = null;
   for (const o of state.tables) {
     if (o.id === t.id) continue;
-    const gap = Math.hypot(o.x - t.x, o.z - t.z) - reach - tableDims(o).reach;
-    if (gap < toTable) { toTable = gap; other = o; }
+    const both = round && !!tableDims(o).radius;
+    const g = both ? Math.hypot(o.x - t.x, o.z - t.z) - ext[0] - tableExtent(o)[0] : gap(t.x, t.z, ext, o.x, o.z, tableExtent(o));
+    if (g < toTable) { toTable = g; other = o; }
   }
   const a = areaAt(state, t.x, t.z);
-  const toWall = Math.min(a.w / 2 - Math.abs(t.x - a.x), a.d / 2 - Math.abs(t.z - a.z)) - reach;
+  const toWall = Math.min(a.w / 2 - Math.abs(t.x - a.x) - ext[0], a.d / 2 - Math.abs(t.z - a.z) - ext[1]);
   return { toTable, other, toWall, area: a };
 }
 
 export function tableSizeText(t) {
   const d = tableDims(t);
-  const m = (v) => v.toFixed(2).replace(/0$/, '') + ' m';
-  return d.radius ? `${m(d.radius * 2)} across` : `${m(d.len)} × ${m(d.wid)}`;
+  const m = (v) => (Math.round(v * 100) / 100) + ' m';
+  if (d.radius) return `${m(d.radius * 2)} across`;
+  const what = t.shape === 'tavern' ? 'Tavern set' : d.mods === 1 ? 'One castle table' : d.wid > 1 ? 'Two castle tables side by side' : `${d.mods} castle tables in a row`;
+  return `${what}, ${m(d.len)} × ${m(d.wid)}`;
+}
+
+// How much of the castle's own furniture the plan uses.
+export function stock(state) {
+  const u = { tables: 0, chairs: 0, standing: 0, tavern: 0, round: 0 };
+  for (const t of state.tables) {
+    if (t.shape === 'standing') u.standing++;
+    else if (t.shape === 'tavern') u.tavern++;
+    else if (t.shape === 'round') { u.round++; u.chairs += t.seats.length; }
+    else { u.tables += tableDims(t).mods; u.chairs += t.seats.length; }
+  }
+  return u;
 }
 
 // First free spot for a new table: Festsaal first, then the Roter Salon;
 // standing tables go to the Säulenhalle when it is in use.
 function freeSpot(state, t) {
-  const reach = tableDims(t).reach;
+  const ext = tableExtent(t);
   const order = t.shape === 'standing' && state.layout.hall ? [AREAS.hall, AREAS.fest, AREAS.salon] : [AREAS.fest, AREAS.salon];
   for (const a of order) {
-    for (let z = a.z + a.d / 2 - reach - 0.2; z >= a.z - a.d / 2 + reach; z -= 0.6) {
-      for (let x = a.x - a.w / 2 + reach + 0.2; x <= a.x + a.w / 2 - reach; x += 0.6) {
-        const clear = state.tables.every((o) => Math.hypot(o.x - x, o.z - z) > tableDims(o).reach + reach) &&
+    for (let z = a.z + a.d / 2 - ext[1] - 0.2; z >= a.z - a.d / 2 + ext[1]; z -= 0.4) {
+      for (let x = a.x - a.w / 2 + ext[0] + 0.2; x <= a.x + a.w / 2 - ext[0]; x += 0.4) {
+        const clear = state.tables.every((o) => gap(x, z, ext, o.x, o.z, tableExtent(o)) > 0.1) &&
           Object.keys(state.layout.items).every((k) => {
             const it = state.layout.items[k];
-            const [hx, hz] = itemExtent(state, k);
-            return !it.on || Math.abs(it.x - x) > hx + reach || Math.abs(it.z - z) > hz + reach;
+            return !it.on || gap(x, z, ext, it.x, it.z, itemExtent(state, k)) > 0;
           }) &&
-          (a.key !== 'hall' || HALL_COLUMNS.every(([cx, cz]) => Math.hypot(cx - x, cz - z) > reach + 0.4));
+          (a.key !== 'hall' || HALL_COLUMNS.every(([cx, cz]) => gap(x, z, ext, cx, cz, [0.4, 0.4]) > 0));
         if (clear) return [Math.round(x * 10) / 10, Math.round(z * 10) / 10];
       }
     }
@@ -296,17 +355,25 @@ export function removeGuest(state, gid) {
   state.rules = state.rules.filter((r) => r.a !== gid && r.b !== gid);
 }
 
-export function addTable(state, shape) {
+export function addTable(state, kind) {
+  const def = TABLE_KINDS[kind] || TABLE_KINDS.round;
   const n = Math.max(0, ...state.tables.map((t) => t.n)) + 1;
-  const standing = shape === 'standing';
+  const standing = def.shape === 'standing';
   const count = state.tables.filter((t) => (t.shape === 'standing') === standing && t.shape !== 'head').length + 1;
-  const t = {
-    id: uid('t'), n, name: (standing ? 'Standing table ' : 'Table ') + count, shape,
-    seats: standing ? [] : Array(shape === 'round' ? 10 : 8).fill(null), x: 0, z: 0, r: 0,
-  };
+  const t = { id: uid('t'), n, name: (standing ? 'Standing table ' : 'Table ') + count, shape: def.shape, seats: [], x: 0, z: 0, r: 0 };
+  if (def.len) { t.len = def.len; t.wid = def.wid; }
+  t.seats = Array(def.shape === 'round' ? 10 : tableDims(t).cap).fill(null);
   [t.x, t.z] = freeSpot(state, t);
   state.tables.push(t);
   return t;
+}
+
+// Make a row longer or shorter by whole castle tables. Returns who lost a chair.
+export function setRow(t, mods) {
+  if (t.shape !== 'rect' && t.shape !== 'head') return [];
+  t.wid = 0.8;
+  t.len = 1.2 * Math.max(1, Math.min(12, mods));
+  return fitSeats(t, tableDims(t).cap);
 }
 
 // Use or drop the Säulenhalle. Turning it on sets out standing tables for the
@@ -332,8 +399,11 @@ export function setHall(state, on) {
 }
 
 export function resizeTable(t, n) {
-  if (t.shape === 'standing') return [];
-  n = Math.max(1, Math.min(t.shape === 'round' ? 14 : 24, n));
+  if (t.shape !== 'round') return [];
+  return fitSeats(t, Math.max(1, Math.min(14, n)));
+}
+
+function fitSeats(t, n) {
   const kept = t.seats.filter(Boolean);
   if (n >= t.seats.length) {
     while (t.seats.length < n) t.seats.push(null);

@@ -1,5 +1,5 @@
 // The 3D ballroom. THREE is the global from the three.js script tag.
-import { AREAS, WALL, HALL_COLUMNS, itemExtent, tableDims, seatLayout } from './model.js';
+import { AREAS, WALL, HALL_COLUMNS, itemExtent, tableDims, tableExtent, seatLayout } from './model.js';
 
 const T = window.THREE;
 const C = {
@@ -47,7 +47,7 @@ export function createScene(canvas, labelLayer, hooks) {
 
   const mat = (color, rough = 0.85, metal = 0) => new T.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
   const M = {
-    ivory: mat(C.ivory, 0.95), wood: mat(C.wood, 0.55), woodDark: mat(C.woodDark, 0.6), gold: mat(C.gold, 0.35, 0.6),
+    ivory: mat(C.ivory, 0.95), wood: mat(C.wood, 0.55), chair: mat(0xc9a24e, 0.4, 0.55), woodDark: mat(C.woodDark, 0.6), gold: mat(C.gold, 0.35, 0.6),
     wall: mat(C.wall, 0.95), red: mat(0x9c3b3f, 0.95), stone: mat(0xd8d2c8, 0.9), curtain: mat(C.curtain, 0.95), white: mat(C.white, 0.6), marble: mat(0xe9e4dc, 0.3),
     flame: new T.MeshBasicMaterial({ color: 0xffd9a0 }), plain: mat(0xffffff, 0.8),
   };
@@ -191,7 +191,7 @@ export function createScene(canvas, labelLayer, hooks) {
   ];
   const CUSHION = part(0.38, 0.05, 0.38, 0, 0.5, 0);
   const pools = {
-    wood: pool(unitBox, M.wood),
+    wood: pool(unitBox, M.chair),
     cushion: pool(unitBox, M.plain),
     charger: pool(new T.CylinderGeometry(0.17, 0.17, 0.012, 20), M.gold, false),
     plate: pool(new T.CylinderGeometry(0.125, 0.11, 0.02, 20), M.white, false),
@@ -254,10 +254,27 @@ export function createScene(canvas, labelLayer, hooks) {
       cloth.castShadow = cloth.receiveShadow = true;
       g.add(cloth);
       centerpiece(g, 0, 0, seed);
+    } else if (t.shape === 'tavern') {
+      // Wine tavern set: a bare wooden table with a bench on each side.
+      g.add(box(d.len, 0.05, d.wid, M.wood, 0, 0.75, 0));
+      for (const sx of [-1, 1]) g.add(box(0.06, 0.73, d.wid - 0.1, M.woodDark, sx * (d.len / 2 - 0.3), 0.365, 0));
+      for (const sz of [-1, 1]) {
+        g.add(box(d.len, 0.04, 0.26, M.wood, 0, 0.46, sz * (d.wid / 2 + 0.32)));
+        for (const sx of [-1, 1]) g.add(box(0.05, 0.44, 0.22, M.woodDark, sx * (d.len / 2 - 0.3), 0.22, sz * (d.wid / 2 + 0.32)));
+      }
     } else {
       g.add(box(d.len, 0.76, d.wid, M.ivory, 0, 0.38, 0));
-      const n = Math.max(1, Math.round(d.len / 1.6));
-      for (let i = 0; i < n; i++) centerpiece(g, (i - (n - 1) / 2) * 1.5, t.shape === 'head' ? 0.2 : 0, seed + i);
+      if (t.shape === 'head' || d.wid > 1) {
+        const n = Math.max(1, Math.round(d.len / 1.6));
+        for (let i = 0; i < n; i++) centerpiece(g, (i - (n - 1) / 2) * 1.5, t.shape === 'head' ? 0.15 : 0, seed + i);
+      } else {
+        // A narrow table gets a low runner of greenery and candles between the plates.
+        g.add(blooms(Math.round(d.len * 14), seed, (r) => [(r() - 0.5) * (d.len - 0.3), 0.79 + r() * 0.04, (r() - 0.5) * 0.1, 0.035 + r() * 0.035]));
+        for (let x = -d.len / 2 + 0.6; x < d.len / 2 - 0.3; x += 1.2) {
+          const c = new T.Mesh(candleGeo, M.gold); c.position.set(x, 0.91, 0); g.add(c);
+          const f = new T.Mesh(flameGeo, M.flame); f.position.set(x, 1.08, 0); g.add(f);
+        }
+      }
     }
     return g;
   }
@@ -312,6 +329,23 @@ export function createScene(canvas, labelLayer, hooks) {
     return g;
   }
 
+  function buildLectern() {
+    const g = new T.Group();
+    g.add(box(0.5, 0.06, 0.45, M.woodDark, 0, 0.03, 0));
+    g.add(box(0.12, 1.05, 0.12, M.wood, 0, 0.55, 0));
+    const top = box(0.6, 0.04, 0.45, M.wood, 0, 1.12, 0);
+    top.rotation.x = 0.3;
+    g.add(top);
+    return g;
+  }
+  function buildScreen() {
+    const g = new T.Group();
+    for (const sx of [-1, 1]) g.add(box(0.05, 2.6, 0.05, M.woodDark, sx * 1.15, 1.3, 0));
+    g.add(box(2.4, 1.5, 0.03, M.white, 0, 1.8, 0));
+    g.add(box(1.0, 0.04, 0.5, M.woodDark, 0, 0.02, 0));
+    return g;
+  }
+
   const ring = new T.Mesh(new T.RingGeometry(0.94, 1, 64), new T.MeshBasicMaterial({ color: 0xffd98a, transparent: true, opacity: 0.9, toneMapped: false }));
   ring.rotation.x = -Math.PI / 2; ring.position.y = 0.07; ring.visible = false;
   scene.add(ring);
@@ -334,6 +368,8 @@ export function createScene(canvas, labelLayer, hooks) {
     if (!items.dance) { items.dance = buildDance(state.layout.a, state.layout.b, di.w, di.d); items.dance.userData = { kind: 'item', id: 'dance' }; scene.add(items.dance); }
     if (!items.arch) { items.arch = buildArch(); items.arch.userData = { kind: 'item', id: 'arch' }; scene.add(items.arch); }
     if (!items.bar) { items.bar = buildBar(barLen); items.bar.userData = { kind: 'item', id: 'bar', len: barLen }; scene.add(items.bar); }
+    if (!items.lectern) { items.lectern = buildLectern(); items.lectern.userData = { kind: 'item', id: 'lectern' }; scene.add(items.lectern); }
+    if (!items.screen) { items.screen = buildScreen(); items.screen.userData = { kind: 'item', id: 'screen' }; scene.add(items.screen); }
     for (const k of Object.keys(items)) {
       const it = state.layout.items[k];
       items[k].visible = !!it.on;
@@ -346,7 +382,7 @@ export function createScene(canvas, labelLayer, hooks) {
     let seats = 0, people = 0;
     for (const t of state.tables) {
       alive.add(t.id);
-      const key = t.shape + '|' + t.seats.length;
+      const key = [t.shape, t.seats.length, t.len, t.wid].join('|');
       let g = tableGroups.get(t.id);
       if (!g || g.userData.key !== key) {
         if (g) scene.remove(g);
@@ -375,12 +411,12 @@ export function createScene(canvas, labelLayer, hooks) {
       lay.forEach((s, i) => {
         dummy.position.set(s.x, 0, s.z); dummy.rotation.set(0, s.rot, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
         mA.multiplyMatrices(tableM, dummy.matrix);
-        for (const p of CHAIR) pools.wood.add(mB.multiplyMatrices(mA, p));
+        if (t.shape !== 'tavern') for (const p of CHAIR) pools.wood.add(mB.multiplyMatrices(mA, p));
         const gid = t.seats[i];
         const guest = gid && byId.get(gid);
-        pools.cushion.add(mB.multiplyMatrices(mA, CUSHION), arming && !guest ? 0xffcf6b : C.ivory);
+        pools.cushion.add(mB.multiplyMatrices(mA, CUSHION), arming && !guest ? 0xfff0a8 : t.shape === 'tavern' ? 0xb98a5e : 0xdcc49a);
         seatRefs.push({ tableId: t.id, idx: i });
-        dummy.position.set(0, 0.772, -0.62); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
+        dummy.position.set(0, 0.772, t.shape === 'round' ? -0.62 : t.shape === 'tavern' ? -0.44 : -0.58); dummy.rotation.set(0, 0, 0); dummy.updateMatrix();
         pools.charger.add(mB.multiplyMatrices(mA, dummy.matrix));
         dummy.position.y = 0.786; dummy.updateMatrix();
         pools.plate.add(mB.multiplyMatrices(mA, dummy.matrix));
@@ -416,8 +452,8 @@ export function createScene(canvas, labelLayer, hooks) {
     // selection ring
     const selT = ui.tableId && state.tables.find((t) => t.id === ui.tableId);
     const selI = ui.itemId && state.layout.items[ui.itemId];
-    if (selT) { ring.visible = true; ring.position.set(selT.x, 0.07, selT.z); ring.scale.setScalar(tableDims(selT).reach + 0.25); }
-    else if (selI && selI.on) { ring.visible = true; ring.position.set(selI.x, 0.07, selI.z); ring.scale.setScalar(Math.hypot(...itemExtent(state, ui.itemId)) + 0.25); }
+    if (selT) { const [hx, hz] = tableExtent(selT); ring.visible = true; ring.position.set(selT.x, 0.07, selT.z); ring.scale.set(hx + 0.2, hz + 0.2, 1); }
+    else if (selI && selI.on) { ring.visible = true; ring.position.set(selI.x, 0.07, selI.z); const [hx, hz] = itemExtent(state, ui.itemId); ring.scale.set(hx + 0.3, hz + 0.3, 1); }
     else ring.visible = false;
 
     buildLabels();

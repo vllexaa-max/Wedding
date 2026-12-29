@@ -207,6 +207,7 @@ textarea { resize: vertical; min-height: 120px; }
 .card { background: var(--raised); border-radius: 12px; padding: 12px 14px; display: grid; gap: 6px; }
 .card ol { margin: 0; padding-left: 22px; color: var(--ivory); }
 .card li { padding: 1px 0; }
+.card ol.plain { list-style: none; padding-left: 0; }
 .card li small { color: var(--muted); }
 
 /* ---------- dialogs and toast ---------- */
