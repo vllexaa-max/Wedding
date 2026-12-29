@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kika &amp; Vlado seating</title>
+<meta name="claude:search" content="A 3D wedding seating planner set in a baroque castle ballroom at dusk. Drag to look around the room, move tables and decor, add guests, and seat them by tapping chairs. Sit-together and keep-apart rules, automatic seating, and a seating list to copy. Also called a seating chart or table plan.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..700;1,6..96,400..600&family=Hanken+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app" class="mode-view">
+  <div id="stage">
+    <canvas id="scene" aria-label="3D view of the ballroom. Drag to look around."></canvas>
+    <div id="labels" aria-hidden="true"></div>
+  </div>
+
+  <header id="top">
+    <div class="brand">
+      <h1 id="title">Kika &amp; Vlado</h1>
+      <p id="subtitle">Schloss Eckartsau</p>
+    </div>
+    <div class="tools">
+      <button class="tool" id="btn-undo" type="button" title="Undo the last change" aria-label="Undo" disabled>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4 10l5 5M4 10h10a5 5 0 0 1 0 10h-3"/></svg>
+      </button>
+      <button class="tool wide" id="btn-view" type="button">From above</button>
+      <button class="tool" id="btn-settings" type="button" title="Names, backup and saving" aria-label="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/></svg>
+      </button>
+      <claude-share></claude-share>
+    </div>
+  </header>
+
+  <div id="intro">
+    <p class="hint">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 4 0 0 0 16 0 8 4 0 0 0-16 0M15 5l-3-2.5L9 5M12 3v9"/></svg>
+      Drag to look around
+    </p>
+    <button id="btn-start" type="button">Start seating</button>
+  </div>
+
+  <div id="arming" hidden>
+    <span id="arming-text"></span>
+    <button id="arming-cancel" type="button">Cancel</button>
+  </div>
+
+  <section id="panel" aria-label="Seating editor" hidden>
+    <button class="grab" id="grab" type="button" aria-label="Resize the panel"><span></span></button>
+    <nav class="tabs" id="tabs">
+      <button type="button" data-tab="guests">Guests</button>
+      <button type="button" data-tab="layout">Room</button>
+      <button type="button" data-tab="rules">Rules</button>
+      <button type="button" data-tab="list">List</button>
+      <button type="button" class="done" id="btn-done">Done</button>
+    </nav>
+    <div id="panel-body"></div>
+  </section>
+
+  <div id="modal" hidden></div>
+  <div id="toast" role="status" hidden></div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
